@@ -296,10 +296,10 @@ function fitContent(table: Table, doc: DocHandler) {
       doc.applyStyles(cell.styles, true)
       const textSpace = cell.width - cell.padding('horizontal')
       if (cell.styles.overflow === 'linebreak') {
-        // Add one pt to textSpace to fix rounding error
+        // Allow for rounding without borrowing a full point from the padding.
         cell.text = doc.splitTextToSize(
           cell.text,
-          textSpace + 1 / doc.scaleFactor(),
+          textSpace + 0.0001 / doc.scaleFactor(),
           { fontSize: cell.styles.fontSize },
         )
       } else if (cell.styles.overflow === 'ellipsize') {

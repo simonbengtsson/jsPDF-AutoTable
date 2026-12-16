@@ -1,8 +1,33 @@
 import assert from 'node:assert'
+import { jsPDF } from 'jspdf'
+import { __createTable } from '../src/main'
 import { Column } from '../src/models'
 import { resizeColumns } from '../src/widthCalculator'
 
 describe('calculator', () => {
+  describe('linebreak', () => {
+    it('wraps a long word before it reaches the cell padding', () => {
+      const table = __createTable(new jsPDF(), {
+        body: [['\nLONGUNSPLITTABLETEXTTHATHASNOSPACESATALL']],
+        tableWidth: 80,
+        styles: { cellPadding: 1.5 },
+      })
+      assert.deepStrictEqual(table.body[0].cells[0].text, [
+        '',
+        'LONGUNSPLITTABLETEXTTHATHASNOSPAC',
+        'ESATALL',
+      ])
+    })
+
+    it('keeps a word on one line when it fits exactly', () => {
+      const table = __createTable(new jsPDF({ unit: 'pt' }), {
+        body: [['Text']],
+        tableWidth: 'wrap',
+      })
+      assert.deepStrictEqual(table.body[0].cells[0].text, ['Text'])
+    })
+  })
+
   describe('columns resizer', () => {
     it('shrink: one column - no min', () => {
       const col1 = new Column('col1', null, 0)
