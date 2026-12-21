@@ -1,10 +1,20 @@
 import autoTableText from './autoTableText'
 import { addTableBorder, getFillStyle } from './common'
-import { LineWidths } from './config'
+import { Color, LineWidths } from './config'
 import { DocHandler, jsPDFDocument } from './documentHandler'
 import { Cell, Column, Pos, Row, Table } from './models'
 import { assign } from './polyfills'
 import { calculateAllColumnsCanFitInPage } from './tablePrinter'
+
+interface PendingBorder {
+  x: number
+  y: number
+  width: number
+  height: number
+  lineWidth: number | Partial<LineWidths>
+  lineColor: Color
+  pageNumber: number
+}
 
 export function drawTable(jsPDFDoc: jsPDFDocument, table: Table): void {
   const settings = table.settings
@@ -36,10 +46,17 @@ export function drawTable(jsPDFDoc: jsPDFDocument, table: Table): void {
   const startPos = assign({}, cursor)
 
   table.startPageNumber = doc.pageNumber()
+  const pendingBorders: PendingBorder[] = []
 
   if (settings.horizontalPageBreak) {
     // managed flow for split columns
-    printTableWithHorizontalPageBreak(doc, table, startPos, cursor)
+    printTableWithHorizontalPageBreak(
+      doc,
+      table,
+      startPos,
+      cursor,
+      pendingBorders,
+    )
   } else {
     // normal flow
     doc.applyStyles(doc.userStyles)
@@ -49,24 +66,34 @@ export function drawTable(jsPDFDoc: jsPDFDocument, table: Table): void {
       settings.showHead === 'everyPage'
     ) {
       table.head.forEach((row) =>
-        printRow(doc, table, row, cursor, table.columns),
+        printRow(doc, table, row, cursor, table.columns, pendingBorders),
       )
     }
 
     doc.applyStyles(doc.userStyles)
     table.body.forEach((row, index) => {
       const isLastRow = index === table.body.length - 1
-      printFullRow(doc, table, row, isLastRow, startPos, cursor, table.columns)
+      printFullRow(
+        doc,
+        table,
+        row,
+        isLastRow,
+        startPos,
+        cursor,
+        table.columns,
+        pendingBorders,
+      )
     })
     doc.applyStyles(doc.userStyles)
 
     if (settings.showFoot === 'lastPage' || settings.showFoot === 'everyPage') {
       table.foot.forEach((row) =>
-        printRow(doc, table, row, cursor, table.columns),
+        printRow(doc, table, row, cursor, table.columns, pendingBorders),
       )
     }
   }
 
+  flushBorders(doc, pendingBorders)
   addTableBorder(doc, table, startPos, cursor)
   table.callEndPageHooks(doc, cursor)
 
@@ -80,6 +107,7 @@ function printTableWithHorizontalPageBreak(
   table: Table,
   startPos: { x: number; y: number },
   cursor: { x: number; y: number },
+  pendingBorders: PendingBorder[],
 ) {
   // calculate width of columns and render only those which can fit into page
   const allColumnsCanFitResult = calculateAllColumnsCanFitInPage(doc, table)
@@ -92,14 +120,29 @@ function printTableWithHorizontalPageBreak(
       if (index > 0) {
         // When adding a page here, make sure not to print the footers
         // because they were already printed before on this same loop
-        addPage(doc, table, startPos, cursor, colsAndIndexes.columns, true)
+        addPage(
+          doc,
+          table,
+          startPos,
+          cursor,
+          colsAndIndexes.columns,
+          true,
+          pendingBorders,
+        )
       } else {
         // print head for selected columns
-        printHead(doc, table, cursor, colsAndIndexes.columns)
+        printHead(doc, table, cursor, colsAndIndexes.columns, pendingBorders)
       }
       // print body & footer for selected columns
-      printBody(doc, table, startPos, cursor, colsAndIndexes.columns)
-      printFoot(doc, table, cursor, colsAndIndexes.columns)
+      printBody(
+        doc,
+        table,
+        startPos,
+        cursor,
+        colsAndIndexes.columns,
+        pendingBorders,
+      )
+      printFoot(doc, table, cursor, colsAndIndexes.columns, pendingBorders)
     })
   } else {
     let lastRowIndexOfLastPage = -1
@@ -115,9 +158,17 @@ function printTableWithHorizontalPageBreak(
         if (lastRowIndexOfLastPage >= 0) {
           // When adding a page here, make sure not to print the footers
           // because they were already printed before on this same loop
-          addPage(doc, table, startPos, cursor, firstColumnsToFit, true)
+          addPage(
+            doc,
+            table,
+            startPos,
+            cursor,
+            firstColumnsToFit,
+            true,
+            pendingBorders,
+          )
         } else {
-          printHead(doc, table, cursor, firstColumnsToFit)
+          printHead(doc, table, cursor, firstColumnsToFit, pendingBorders)
         }
         lastPrintedRowIndex = printBodyWithoutPageBreaks(
           doc,
@@ -125,8 +176,9 @@ function printTableWithHorizontalPageBreak(
           lastRowIndexOfLastPage + 1,
           cursor,
           firstColumnsToFit,
+          pendingBorders,
         )
-        printFoot(doc, table, cursor, firstColumnsToFit)
+        printFoot(doc, table, cursor, firstColumnsToFit, pendingBorders)
       }
 
       // Check how many rows were printed, so that the next columns would not print more rows than that
@@ -137,7 +189,15 @@ function printTableWithHorizontalPageBreak(
         doc.applyStyles(doc.userStyles)
         // When adding a page here, make sure not to print the footers
         // because they were already printed before on this same loop
-        addPage(doc, table, startPos, cursor, colsAndIndexes.columns, true)
+        addPage(
+          doc,
+          table,
+          startPos,
+          cursor,
+          colsAndIndexes.columns,
+          true,
+          pendingBorders,
+        )
 
         printBodyWithoutPageBreaks(
           doc,
@@ -145,10 +205,11 @@ function printTableWithHorizontalPageBreak(
           lastRowIndexOfLastPage + 1,
           cursor,
           colsAndIndexes.columns,
+          pendingBorders,
           maxNumberOfRows,
         )
 
-        printFoot(doc, table, cursor, colsAndIndexes.columns)
+        printFoot(doc, table, cursor, colsAndIndexes.columns, pendingBorders)
       })
 
       lastRowIndexOfLastPage = lastPrintedRowIndex
@@ -161,11 +222,14 @@ function printHead(
   table: Table,
   cursor: Pos,
   columns: Column[],
+  pendingBorders: PendingBorder[],
 ) {
   const settings = table.settings
   doc.applyStyles(doc.userStyles)
   if (settings.showHead === 'firstPage' || settings.showHead === 'everyPage') {
-    table.head.forEach((row) => printRow(doc, table, row, cursor, columns))
+    table.head.forEach((row) =>
+      printRow(doc, table, row, cursor, columns, pendingBorders),
+    )
   }
 }
 
@@ -175,11 +239,21 @@ function printBody(
   startPos: Pos,
   cursor: Pos,
   columns: Column[],
+  pendingBorders: PendingBorder[],
 ) {
   doc.applyStyles(doc.userStyles)
   table.body.forEach((row, index) => {
     const isLastRow = index === table.body.length - 1
-    printFullRow(doc, table, row, isLastRow, startPos, cursor, columns)
+    printFullRow(
+      doc,
+      table,
+      row,
+      isLastRow,
+      startPos,
+      cursor,
+      columns,
+      pendingBorders,
+    )
   })
 }
 
@@ -189,6 +263,7 @@ function printBodyWithoutPageBreaks(
   startRowIndex: number,
   cursor: Pos,
   columns: Column[],
+  pendingBorders: PendingBorder[],
   maxNumberOfRows?: number,
 ): number {
   doc.applyStyles(doc.userStyles)
@@ -205,7 +280,7 @@ function printBodyWithoutPageBreaks(
 
     const remainingSpace = getRemainingPageSpace(doc, table, isLastRow, cursor)
     if (row.canEntireRowFit(remainingSpace, columns)) {
-      printRow(doc, table, row, cursor, columns)
+      printRow(doc, table, row, cursor, columns, pendingBorders)
       lastPrintedRowIndex = startRowIndex + index
     } else {
       break
@@ -220,11 +295,14 @@ function printFoot(
   table: Table,
   cursor: Pos,
   columns: Column[],
+  pendingBorders: PendingBorder[],
 ) {
   const settings = table.settings
   doc.applyStyles(doc.userStyles)
   if (settings.showFoot === 'lastPage' || settings.showFoot === 'everyPage') {
-    table.foot.forEach((row) => printRow(doc, table, row, cursor, columns))
+    table.foot.forEach((row) =>
+      printRow(doc, table, row, cursor, columns, pendingBorders),
+    )
   }
 }
 
@@ -378,21 +456,40 @@ function printFullRow(
   startPos: Pos,
   cursor: Pos,
   columns: Column[],
+  pendingBorders: PendingBorder[],
 ) {
   const remainingSpace = getRemainingPageSpace(doc, table, isLastRow, cursor)
   if (row.canEntireRowFit(remainingSpace, columns)) {
     // The row fits in the current page
-    printRow(doc, table, row, cursor, columns)
+    printRow(doc, table, row, cursor, columns, pendingBorders)
   } else if (shouldPrintOnCurrentPage(doc, row, remainingSpace, table)) {
     // The row gets split in two here, each piece in one page
     const remainderRow = modifyRowToFit(row, remainingSpace, table, doc)
-    printRow(doc, table, row, cursor, columns)
-    addPage(doc, table, startPos, cursor, columns)
-    printFullRow(doc, table, remainderRow, isLastRow, startPos, cursor, columns)
+    printRow(doc, table, row, cursor, columns, pendingBorders)
+    addPage(doc, table, startPos, cursor, columns, false, pendingBorders)
+    printFullRow(
+      doc,
+      table,
+      remainderRow,
+      isLastRow,
+      startPos,
+      cursor,
+      columns,
+      pendingBorders,
+    )
   } else {
     // The row get printed entirelly on the next page
-    addPage(doc, table, startPos, cursor, columns)
-    printFullRow(doc, table, row, isLastRow, startPos, cursor, columns)
+    addPage(doc, table, startPos, cursor, columns, false, pendingBorders)
+    printFullRow(
+      doc,
+      table,
+      row,
+      isLastRow,
+      startPos,
+      cursor,
+      columns,
+      pendingBorders,
+    )
   }
 }
 
@@ -402,6 +499,7 @@ function printRow(
   row: Row,
   cursor: Pos,
   columns: Column[],
+  pendingBorders: PendingBorder[],
 ) {
   cursor.x = table.settings.margin.left
   for (const column of columns) {
@@ -414,6 +512,12 @@ function printRow(
 
     cell.x = cursor.x
     cell.y = cursor.y
+
+    const jsPDFDoc = doc.getDocument()
+    const drawColorBefore =
+      table.hooks.willDrawCell.length > 0 && jsPDFDoc.getDrawColor
+        ? jsPDFDoc.getDrawColor()
+        : undefined
 
     const result = table.callCellHooks(
       doc,
@@ -428,7 +532,14 @@ function printRow(
       continue
     }
 
-    drawCellRect(doc, cell, cursor)
+    const lineColor =
+      drawColorBefore !== undefined &&
+      jsPDFDoc.getDrawColor &&
+      jsPDFDoc.getDrawColor() !== drawColorBefore
+        ? jsPDFDoc.getDrawColor()
+        : cell.styles.lineColor
+
+    drawCellRect(doc, cell, cursor, pendingBorders, lineColor)
 
     const textPos = cell.getTextPos()
     autoTableText(
@@ -454,7 +565,13 @@ function printRow(
   cursor.y += row.height
 }
 
-function drawCellRect(doc: DocHandler, cell: Cell, cursor: Pos) {
+function drawCellRect(
+  doc: DocHandler,
+  cell: Cell,
+  cursor: Pos,
+  pendingBorders: PendingBorder[],
+  lineColor: Color,
+) {
   const cellStyles = cell.styles
 
   // https://github.com/simonbengtsson/jsPDF-AutoTable/issues/774
@@ -462,43 +579,92 @@ function drawCellRect(doc: DocHandler, cell: Cell, cursor: Pos) {
   doc.getDocument().setFillColor(doc.getDocument().getFillColor())
 
   if (typeof cellStyles.lineWidth === 'number') {
-    // Draw cell background with normal borders
-    const fillStyle = getFillStyle(cellStyles.lineWidth, cellStyles.fillColor)
+    // Draw cell background now; defer borders so later cell fills do not cover them
+    const fillStyle = getFillStyle(0, cellStyles.fillColor)
     if (fillStyle) {
       doc.rect(cell.x, cursor.y, cell.width, cell.height, fillStyle)
+    }
+    if (cellStyles.lineWidth > 0) {
+      pendingBorders.push({
+        x: cell.x,
+        y: cursor.y,
+        width: cell.width,
+        height: cell.height,
+        lineWidth: cellStyles.lineWidth,
+        lineColor,
+        pageNumber: doc.pageNumber(),
+      })
     }
   } else if (typeof cellStyles.lineWidth === 'object') {
     // Draw cell background
     if (cellStyles.fillColor) {
       doc.rect(cell.x, cursor.y, cell.width, cell.height, 'F')
     }
-    // Draw cell individual borders
-    drawCellBorders(doc, cell, cursor, cellStyles.lineWidth)
+    const lineWidth = cellStyles.lineWidth
+    if (
+      lineWidth.top ||
+      lineWidth.bottom ||
+      lineWidth.left ||
+      lineWidth.right
+    ) {
+      pendingBorders.push({
+        x: cell.x,
+        y: cursor.y,
+        width: cell.width,
+        height: cell.height,
+        lineWidth: assign({}, lineWidth),
+        lineColor,
+        pageNumber: doc.pageNumber(),
+      })
+    }
   }
+}
+
+function flushBorders(doc: DocHandler, pendingBorders: PendingBorder[]) {
+  if (pendingBorders.length === 0) return
+
+  const currentPage = doc.pageNumber()
+  let activePage = currentPage
+  for (const border of pendingBorders) {
+    if (border.pageNumber !== activePage) {
+      doc.setPage(border.pageNumber)
+      activePage = border.pageNumber
+    }
+    doc.applyStyles({
+      lineColor: border.lineColor,
+      lineWidth: border.lineWidth,
+    })
+    if (typeof border.lineWidth === 'number') {
+      doc.rect(border.x, border.y, border.width, border.height, 'S')
+    } else {
+      drawCellBorders(doc, border, border.lineWidth)
+    }
+  }
+  if (activePage !== currentPage) {
+    doc.setPage(currentPage)
+  }
+  pendingBorders.length = 0
 }
 
 /**
  * Draw all specified borders. Borders are centered on cell's edge and lengthened
  * to overlap with neighbours to create sharp corners.
  * @param doc
- * @param cell
- * @param cursor
- * @param fillColor
+ * @param rect
  * @param lineWidth
  */
 function drawCellBorders(
   doc: DocHandler,
-  cell: Cell,
-  cursor: Pos,
+  rect: { x: number; y: number; width: number; height: number },
   lineWidth: Partial<LineWidths>,
 ) {
   let x1, y1, x2, y2
 
   if (lineWidth.top) {
-    x1 = cursor.x
-    y1 = cursor.y
-    x2 = cursor.x + cell.width
-    y2 = cursor.y
+    x1 = rect.x
+    y1 = rect.y
+    x2 = rect.x + rect.width
+    y2 = rect.y
     if (lineWidth.right) {
       x2 += 0.5 * lineWidth.right
     }
@@ -509,10 +675,10 @@ function drawCellBorders(
   }
 
   if (lineWidth.bottom) {
-    x1 = cursor.x
-    y1 = cursor.y + cell.height
-    x2 = cursor.x + cell.width
-    y2 = cursor.y + cell.height
+    x1 = rect.x
+    y1 = rect.y + rect.height
+    x2 = rect.x + rect.width
+    y2 = rect.y + rect.height
     if (lineWidth.right) {
       x2 += 0.5 * lineWidth.right
     }
@@ -523,10 +689,10 @@ function drawCellBorders(
   }
 
   if (lineWidth.left) {
-    x1 = cursor.x
-    y1 = cursor.y
-    x2 = cursor.x
-    y2 = cursor.y + cell.height
+    x1 = rect.x
+    y1 = rect.y
+    x2 = rect.x
+    y2 = rect.y + rect.height
     if (lineWidth.top) {
       y1 -= 0.5 * lineWidth.top
     }
@@ -537,10 +703,10 @@ function drawCellBorders(
   }
 
   if (lineWidth.right) {
-    x1 = cursor.x + cell.width
-    y1 = cursor.y
-    x2 = cursor.x + cell.width
-    y2 = cursor.y + cell.height
+    x1 = rect.x + rect.width
+    y1 = rect.y
+    x2 = rect.x + rect.width
+    y2 = rect.y + rect.height
     if (lineWidth.top) {
       y1 -= 0.5 * lineWidth.top
     }
@@ -583,11 +749,16 @@ export function addPage(
   cursor: Pos,
   columns: Column[] = [],
   suppressFooter: boolean = false,
+  pendingBorders: PendingBorder[] = [],
 ) {
   doc.applyStyles(doc.userStyles)
   if (table.settings.showFoot === 'everyPage' && !suppressFooter) {
-    table.foot.forEach((row: Row) => printRow(doc, table, row, cursor, columns))
+    table.foot.forEach((row: Row) =>
+      printRow(doc, table, row, cursor, columns, pendingBorders),
+    )
   }
+
+  flushBorders(doc, pendingBorders)
 
   // Add user content just before adding new page ensure it will
   // be drawn above other things on the page
@@ -605,7 +776,9 @@ export function addPage(
   table.callWillDrawPageHooks(doc, cursor)
 
   if (table.settings.showHead === 'everyPage') {
-    table.head.forEach((row: Row) => printRow(doc, table, row, cursor, columns))
+    table.head.forEach((row: Row) =>
+      printRow(doc, table, row, cursor, columns, pendingBorders),
+    )
     doc.applyStyles(doc.userStyles)
   }
 }
