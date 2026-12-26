@@ -396,6 +396,39 @@ function printFullRow(
   }
 }
 
+// applyColSpans keeps the cell at its first column only. A horizontal
+// page can start in the middle of that span, after any repeated columns.
+function getPageHeaders(row: Row, columns: Column[], table: Table) {
+  const owners: Cell[] = []
+  for (const column of table.columns) {
+    const cell = row.cells[column.index]
+    if (!cell || cell.colSpan === 1) continue
+    const end = Math.min(column.index + cell.colSpan, table.columns.length)
+    for (let i = column.index; i < end; i++) owners[i] = cell
+  }
+
+  const cells: { [index: number]: Cell } = {}
+  for (let i = 0; i < columns.length; i++) {
+    const index = columns[i].index
+    const cell = owners[index]
+    if (!cell) {
+      cells[index] = row.cells[index]
+      continue
+    }
+    const start = i
+    let width = columns[i].width
+    while (i + 1 < columns.length && owners[columns[i + 1].index] === cell) {
+      width += columns[++i].width
+    }
+    const colSpan = i - start + 1
+    cells[index] =
+      colSpan === cell.colSpan
+        ? cell
+        : assign(Object.create(Cell.prototype), cell, { width, colSpan })
+  }
+  return cells
+}
+
 function printRow(
   doc: DocHandler,
   table: Table,
@@ -404,8 +437,12 @@ function printRow(
   columns: Column[],
 ) {
   cursor.x = table.settings.margin.left
+  const cells =
+    row.section === 'head' && table.settings.horizontalPageBreak
+      ? getPageHeaders(row, columns, table)
+      : row.cells
   for (const column of columns) {
-    const cell = row.cells[column.index]
+    const cell = cells[column.index]
     if (!cell) {
       cursor.x += column.width
       continue
