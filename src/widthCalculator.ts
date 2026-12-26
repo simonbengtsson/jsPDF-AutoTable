@@ -7,10 +7,9 @@ import { Cell, Column, Row, Table } from './models'
  * Calculate the column widths
  */
 export function calculateWidths(doc: DocHandler, table: Table) {
-  calculate(doc, table)
+  const spans = calculate(doc, table)
 
   const resizableColumns: Column[] = []
-  let initialTableWidth = 0
 
   table.columns.forEach((column) => {
     const customWidth = column.getMaxCustomCellWidth(table)
@@ -22,10 +21,42 @@ export function calculateWidths(doc: DocHandler, table: Table) {
       column.width = column.wrappedWidth
       resizableColumns.push(column)
     }
-    initialTableWidth += column.width
   })
 
+  // Meet the spans ending first before allocating space to later ones.
+  // Extra width in the overlap can count towards both minimums.
+  const resizable = new Set(resizableColumns)
+  const starts = new Set(spans.map((span) => span.start))
+  spans.sort((a, b) => a.end - b.end || b.start - a.start)
+  for (const { start, end, minWidth } of spans) {
+    const columns = table.columns.slice(start, end)
+    const minimum = columns.reduce(
+      (sum, col) => sum + (resizable.has(col) ? col.minWidth : col.width),
+      0,
+    )
+    const missing = minWidth - minimum
+    if (missing <= 0) continue
+
+    // Share the deficit up to the last span boundary. Any later span
+    // covering the rightmost flexible column covers this whole group.
+    const flexible: Column[] = []
+    for (let i = columns.length - 1; i >= 0; i--) {
+      const col = columns[i]
+      if (resizable.has(col)) flexible.push(col)
+      if (flexible.length && starts.has(col.index)) break
+    }
+    for (const col of flexible) {
+      col.minWidth += missing / flexible.length
+      col.wrappedWidth = Math.max(col.wrappedWidth, col.minWidth)
+      col.width = col.wrappedWidth
+    }
+  }
+
   // width difference that needs to be distributed
+  const initialTableWidth = table.columns.reduce(
+    (sum, col) => sum + col.width,
+    0,
+  )
   let resizeWidth = table.getWidth(doc.pageSize().width) - initialTableWidth
 
   // first resize attempt: with respect to minReadableWidth and minWidth
@@ -65,6 +96,7 @@ export function calculateWidths(doc: DocHandler, table: Table) {
 }
 
 function calculate(doc: DocHandler, table: Table) {
+  const spans: { start: number; end: number; minWidth: number }[] = []
   const sf = doc.scaleFactor()
   const horizontalPageBreak = table.settings.horizontalPageBreak
   const availablePageWidth = getPageAvailableWidth(doc, table)
@@ -120,8 +152,7 @@ function calculate(doc: DocHandler, table: Table) {
     for (const column of table.columns) {
       const cell = row.cells[column.index]
 
-      // For now we ignore the minWidth and wrappedWidth of colspan cells when calculating colspan widths.
-      // Could probably be improved upon however.
+      // Only single-column cells determine the initial column widths.
       if (cell && cell.colSpan === 1) {
         column.wrappedWidth = Math.max(column.wrappedWidth, cell.wrappedWidth)
         column.minWidth = Math.max(column.minWidth, cell.minWidth)
@@ -149,6 +180,19 @@ function calculate(doc: DocHandler, table: Table) {
       }
 
       if (cell) {
+        if (
+          cell.colSpan > 1 &&
+          cell.styles.minCellWidth > 0 &&
+          cell.styles.cellWidth === 'auto' &&
+          !horizontalPageBreak
+        ) {
+          spans.push({
+            start: column.index,
+            end: column.index + cell.colSpan,
+            minWidth: cell.minWidth,
+          })
+          continue
+        }
         // Make sure all columns get at least min width even though width calculations are not based on them
         if (cell.colSpan > 1 && !column.minWidth) {
           column.minWidth = cell.minWidth
@@ -159,6 +203,7 @@ function calculate(doc: DocHandler, table: Table) {
       }
     }
   })
+  return spans
 }
 
 /**
