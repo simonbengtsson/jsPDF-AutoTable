@@ -5,12 +5,23 @@ import { DocHandler, jsPDFDocument } from './documentHandler'
 import { Cell, Column, Pos, Row, Table } from './models'
 import { assign } from './polyfills'
 import { calculateAllColumnsCanFitInPage } from './tablePrinter'
+import { ellipsize } from './widthCalculator'
+
+type ColumnPages = ReturnType<typeof calculateAllColumnsCanFitInPage>
 
 export function drawTable(jsPDFDoc: jsPDFDocument, table: Table): void {
   const settings = table.settings
   const startY = settings.startY
   const margin = settings.margin
   const cursor = { x: margin.left, y: startY }
+  const doc = new DocHandler(jsPDFDoc)
+  const pages = settings.horizontalPageBreak
+    ? calculateAllColumnsCanFitInPage(doc, table)
+    : null
+  if (pages && pages.length > 1 && settings.showHead !== 'never') {
+    fitHeaderHeights(doc, table, pages)
+    doc.applyStyles(doc.userStyles, true)
+  }
   const sectionsHeight =
     table.getHeadHeight(table.columns) + table.getFootHeight(table.columns)
   let minTableBottomPos = startY + margin.bottom + sectionsHeight
@@ -21,8 +32,6 @@ export function drawTable(jsPDFDoc: jsPDFDocument, table: Table): void {
 
     minTableBottomPos += tableHeight
   }
-
-  const doc = new DocHandler(jsPDFDoc)
 
   if (
     settings.pageBreak === 'always' ||
@@ -37,9 +46,9 @@ export function drawTable(jsPDFDoc: jsPDFDocument, table: Table): void {
 
   table.startPageNumber = doc.pageNumber()
 
-  if (settings.horizontalPageBreak) {
+  if (pages) {
     // managed flow for split columns
-    printTableWithHorizontalPageBreak(doc, table, startPos, cursor)
+    printTableWithHorizontalPageBreak(doc, table, startPos, cursor, pages)
   } else {
     // normal flow
     doc.applyStyles(doc.userStyles)
@@ -80,9 +89,8 @@ function printTableWithHorizontalPageBreak(
   table: Table,
   startPos: { x: number; y: number },
   cursor: { x: number; y: number },
+  allColumnsCanFitResult: ColumnPages,
 ) {
-  // calculate width of columns and render only those which can fit into page
-  const allColumnsCanFitResult = calculateAllColumnsCanFitInPage(doc, table)
   const settings = table.settings
 
   if (settings.horizontalPageBreakBehaviour === 'afterAllRows') {
@@ -396,6 +404,121 @@ function printFullRow(
   }
 }
 
+// Use the tallest fragment on every page so that immediately mode can
+// print the same body rows across all sets of columns.
+function fitHeaderHeights(doc: DocHandler, table: Table, pages: ColumnPages) {
+  // A repeated header must leave room for at least one complete body row.
+  const { margin, startY } = table.settings
+  let available =
+    doc.pageSize().height -
+    Math.max(margin.top, startY) -
+    margin.bottom -
+    table.getHeadHeight(table.columns) -
+    table.getFootHeight(table.columns) -
+    table.body.reduce((max, row) => Math.max(max, row.height), 0)
+  const extra = table.head.map((row) => {
+    const wraps = table.columns.some(({ index }) => {
+      const cell = row.cells[index]
+      return cell?.colSpan > 1 && cell.styles.overflow === 'linebreak'
+    })
+    if (!wraps) return 0
+    // Even the unsplit title can already be taller than a page.
+    let height = Math.min(0, available)
+    for (const { columns } of pages) {
+      const cells = getPageHeaders(doc, row, columns, table, available)
+      for (const { index } of columns) {
+        const cell = cells[index]
+        if (cell) height = Math.max(height, cell.contentHeight - cell.height)
+      }
+      if (table.settings.showHead === 'firstPage') break
+    }
+    available -= height
+    return height
+  })
+  table.head.forEach((row, i) => {
+    row.height += extra[i]
+    for (const { index } of table.columns) {
+      const cell = row.cells[index]
+      if (!cell) continue
+      for (let j = i; j < i + cell.rowSpan && j < extra.length; j++) {
+        cell.height += extra[j]
+      }
+    }
+  })
+}
+
+// applyColSpans keeps the cell at its first column only. A horizontal
+// page can start in the middle of that span, after any repeated columns.
+function getPageHeaders(
+  doc: DocHandler,
+  row: Row,
+  columns: Column[],
+  table: Table,
+  extraHeight = 0,
+) {
+  const owners: Cell[] = []
+  for (const column of table.columns) {
+    const cell = row.cells[column.index]
+    if (!cell || cell.colSpan === 1) continue
+    const end = Math.min(column.index + cell.colSpan, table.columns.length)
+    for (let i = column.index; i < end; i++) owners[i] = cell
+  }
+
+  const cells: { [index: number]: Cell } = {}
+  for (let i = 0; i < columns.length; i++) {
+    const index = columns[i].index
+    const cell = owners[index]
+    if (!cell) {
+      cells[index] = row.cells[index]
+      continue
+    }
+    const start = i
+    let width = columns[i].width
+    while (i + 1 < columns.length && owners[columns[i + 1].index] === cell) {
+      width += columns[++i].width
+    }
+    const colSpan = i - start + 1
+    if (colSpan === cell.colSpan) {
+      cells[index] = cell
+      continue
+    }
+    const fragment: Cell = assign(Object.create(Cell.prototype), cell, {
+      width,
+      colSpan,
+    })
+    const { overflow, fontSize } = cell.styles
+    const space = width - cell.padding('horizontal')
+    if (overflow === 'linebreak') {
+      doc.applyStyles(cell.styles, true)
+      fragment.text = doc.splitTextToSize(cell.text, space, { fontSize })
+      // Allow for rounding when converting the measured height back to lines.
+      const limit = Math.max(
+        1,
+        getRemainingLineCount(cell, cell.height + extraHeight + 1e-10, doc),
+      )
+      if (fragment.text.length > limit) {
+        const last = fragment.text[limit - 1] + '...'
+        fragment.text.length = limit - 1
+        fragment.text.push(...ellipsize([last], space, cell.styles, doc, '...'))
+      }
+      fragment.contentHeight = fragment.getContentHeight(
+        doc.scaleFactor(),
+        doc.getLineHeightFactor(),
+      )
+    } else if (overflow === 'hidden' || overflow === 'ellipsize') {
+      fragment.text = ellipsize(
+        cell.text,
+        space,
+        cell.styles,
+        doc,
+        overflow === 'hidden' ? '' : '...',
+      )
+    }
+    cells[index] = fragment
+  }
+  return cells
+}
+
 function printRow(
   doc: DocHandler,
   table: Table,
@@ -404,8 +527,12 @@ function printRow(
   columns: Column[],
 ) {
   cursor.x = table.settings.margin.left
+  const cells =
+    row.section === 'head' && table.settings.horizontalPageBreak
+      ? getPageHeaders(doc, row, columns, table)
+      : row.cells
   for (const column of columns) {
-    const cell = row.cells[column.index]
+    const cell = cells[column.index]
     if (!cell) {
       cursor.x += column.width
       continue
