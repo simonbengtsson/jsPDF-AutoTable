@@ -102,56 +102,58 @@ function printTableWithHorizontalPageBreak(
       printFoot(doc, table, cursor, colsAndIndexes.columns)
     })
   } else {
-    let lastRowIndexOfLastPage = -1
-    const firstColumnsToFitResult = allColumnsCanFitResult[0]
+    const first = allColumnsCanFitResult[0]
+    if (!first || !table.body.length) return
 
-    while (lastRowIndexOfLastPage < table.body.length - 1) {
-      // Print the first columns, taking note of the last row printed
-      let lastPrintedRowIndex = lastRowIndexOfLastPage
+    let rowIndex = 0
+    let remainder: Row | undefined
+    printHead(doc, table, cursor, first.columns)
 
-      if (firstColumnsToFitResult) {
-        doc.applyStyles(doc.userStyles)
-        const firstColumnsToFit = firstColumnsToFitResult.columns
-        if (lastRowIndexOfLastPage >= 0) {
-          // When adding a page here, make sure not to print the footers
-          // because they were already printed before on this same loop
-          addPage(doc, table, startPos, cursor, firstColumnsToFit, true)
+    while (rowIndex < table.body.length) {
+      // Choose the rows once, so every column group prints the same slice.
+      const rows: Row[] = []
+      while (rowIndex < table.body.length) {
+        const row: Row = remainder ?? table.body[rowIndex]
+        const isLastRow = rowIndex === table.body.length - 1
+        const space = getRemainingPageSpace(doc, table, isLastRow, cursor)
+        const height = row.getMaxCellHeight(table.columns)
+        if (height > space) {
+          if (rows.length) break
+
+          // Retry on a full page before splitting a row that's too tall.
+          if (
+            table.pageNumber === 1 &&
+            (startPos.y > settings.margin.top ||
+              settings.showHead === 'firstPage')
+          ) {
+            addPage(doc, table, startPos, cursor, first.columns)
+            continue
+          }
+          remainder = modifyRowToFit(row, space, table, doc)
+          if (remainder.height >= height) {
+            throw new RangeError('Not enough page space for a single line')
+          }
         } else {
-          printHead(doc, table, cursor, firstColumnsToFit)
+          remainder = undefined
+          rowIndex++
         }
-        lastPrintedRowIndex = printBodyWithoutPageBreaks(
-          doc,
-          table,
-          lastRowIndexOfLastPage + 1,
-          cursor,
-          firstColumnsToFit,
-        )
-        printFoot(doc, table, cursor, firstColumnsToFit)
+        printRow(doc, table, row, cursor, first.columns)
+        rows.push(row)
+        if (remainder) break
+      }
+      const showFoot =
+        settings.showFoot === 'everyPage' || rowIndex === table.body.length
+      if (showFoot) printFoot(doc, table, cursor, first.columns)
+
+      for (const { columns } of allColumnsCanFitResult.slice(1)) {
+        addPage(doc, table, startPos, cursor, columns, true)
+        for (const row of rows) printRow(doc, table, row, cursor, columns)
+        if (showFoot) printFoot(doc, table, cursor, columns)
       }
 
-      // Check how many rows were printed, so that the next columns would not print more rows than that
-      const maxNumberOfRows = lastPrintedRowIndex - lastRowIndexOfLastPage
-
-      // Print the next columns, never exceding maxNumberOfRows
-      allColumnsCanFitResult.slice(1).forEach((colsAndIndexes) => {
-        doc.applyStyles(doc.userStyles)
-        // When adding a page here, make sure not to print the footers
-        // because they were already printed before on this same loop
-        addPage(doc, table, startPos, cursor, colsAndIndexes.columns, true)
-
-        printBodyWithoutPageBreaks(
-          doc,
-          table,
-          lastRowIndexOfLastPage + 1,
-          cursor,
-          colsAndIndexes.columns,
-          maxNumberOfRows,
-        )
-
-        printFoot(doc, table, cursor, colsAndIndexes.columns)
-      })
-
-      lastRowIndexOfLastPage = lastPrintedRowIndex
+      if (rowIndex < table.body.length) {
+        addPage(doc, table, startPos, cursor, first.columns, true)
+      }
     }
   }
 }
@@ -181,38 +183,6 @@ function printBody(
     const isLastRow = index === table.body.length - 1
     printFullRow(doc, table, row, isLastRow, startPos, cursor, columns)
   })
-}
-
-function printBodyWithoutPageBreaks(
-  doc: DocHandler,
-  table: Table,
-  startRowIndex: number,
-  cursor: Pos,
-  columns: Column[],
-  maxNumberOfRows?: number,
-): number {
-  doc.applyStyles(doc.userStyles)
-  maxNumberOfRows = maxNumberOfRows ?? table.body.length
-  const endRowIndex = Math.min(
-    startRowIndex + maxNumberOfRows,
-    table.body.length,
-  )
-  let lastPrintedRowIndex = -1
-  const rows = table.body.slice(startRowIndex, endRowIndex)
-  for (let index = 0; index < rows.length; index++) {
-    const row = rows[index]
-    const isLastRow = startRowIndex + index === table.body.length - 1
-
-    const remainingSpace = getRemainingPageSpace(doc, table, isLastRow, cursor)
-    if (row.canEntireRowFit(remainingSpace, columns)) {
-      printRow(doc, table, row, cursor, columns)
-      lastPrintedRowIndex = startRowIndex + index
-    } else {
-      break
-    }
-  }
-
-  return lastPrintedRowIndex
 }
 
 function printFoot(
