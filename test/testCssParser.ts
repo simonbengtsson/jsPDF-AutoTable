@@ -47,6 +47,24 @@ describe('css parser', () => {
     assert(styles.fontSize === 16 / pxScaleFactor, 'No font size')
   })
 
+  it('keeps fractional CSS pixels when converting font and padding sizes', () => {
+    const cell = table.insertRow().insertCell()
+    cell.style.fontSize = '13.5px'
+    cell.style.lineHeight = '21.5px'
+    cell.style.padding = '1px 2.25px 5.5px 0.5px'
+
+    for (const scaleFactor of [1, 2]) {
+      const styles = parseCss([], cell, scaleFactor, cell.style, window)
+      assert.equal(styles.fontSize, 10.125)
+      assert.deepStrictEqual(styles.cellPadding, {
+        top: 3 / scaleFactor,
+        right: 1.6875 / scaleFactor,
+        bottom: 4.125 / scaleFactor,
+        left: 0.375 / scaleFactor,
+      })
+    }
+  })
+
   it('individual border sides', () => {
     const style = {
       borderRightWidth: '2px',

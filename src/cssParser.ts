@@ -14,6 +14,7 @@ export function parseCss(
   const result: Partial<Styles> = {}
 
   const pxScaleFactor = 96 / 72
+  const finalScaleFactor = pxScaleFactor * scaleFactor
 
   const backgroundColor = parseColor(element, (elem) => {
     return window.getComputedStyle(elem)['backgroundColor']
@@ -25,7 +26,7 @@ export function parseCss(
   })
   if (textColor != null) result.textColor = textColor
 
-  const padding = parsePadding(style, scaleFactor)
+  const padding = parsePadding(style, finalScaleFactor)
   if (padding) result.cellPadding = padding
 
   let borderColorSide:
@@ -34,7 +35,6 @@ export function parseCss(
     | 'borderBottomColor'
     | 'borderLeftColor' = 'borderTopColor'
 
-  const finalScaleFactor = pxScaleFactor * scaleFactor
   const btw = style.borderTopWidth
   if (
     style.borderBottomWidth === btw &&
@@ -76,7 +76,7 @@ export function parseCss(
   if (accepted.indexOf(style.verticalAlign) !== -1) {
     result.valign = style.verticalAlign as 'middle' | 'bottom' | 'top'
   }
-  const res = parseInt(style.fontSize || '')
+  const res = parseFloat(style.fontSize)
   if (!isNaN(res)) result.fontSize = res / pxScaleFactor
   const fontStyle = parseFontStyle(style)
   if (fontStyle) result.fontStyle = fontStyle
@@ -157,7 +157,7 @@ function realColor(
 
 function parsePadding(
   style: CSSStyleDeclaration,
-  scaleFactor: number,
+  pxPerUnit: number,
 ): null | MarginPadding {
   const val = [
     style.paddingTop,
@@ -166,12 +166,11 @@ function parsePadding(
     style.paddingLeft,
   ]
 
-  const pxScaleFactor = 96 / (72 / scaleFactor)
   const linePadding =
-    (parseInt(style.lineHeight) - parseInt(style.fontSize)) / scaleFactor / 2
+    (parseFloat(style.lineHeight) - parseFloat(style.fontSize)) / pxPerUnit / 2
 
   const inputPadding = val.map((n) => {
-    return parseInt(n || '0') / pxScaleFactor
+    return parseFloat(n || '0') / pxPerUnit
   })
   const padding = parseSpacing(inputPadding, 0)
   if (linePadding > padding.top) {
