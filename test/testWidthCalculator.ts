@@ -1,8 +1,84 @@
 import assert from 'node:assert'
+import { jsPDF } from 'jspdf'
+import { __createTable, __drawTable } from '../src/main'
 import { Column } from '../src/models'
 import { resizeColumns } from '../src/widthCalculator'
 
 describe('calculator', () => {
+  describe('tab layout', () => {
+    it('wraps the text that jsPDF actually writes to the PDF', () => {
+      const doc = new jsPDF({ unit: 'pt' })
+      const text = '\t\t' + ' '.repeat(158) + 'text here'
+      const table = __createTable(doc, { body: [[text]] })
+      const cell = table.body[0].cells[0]
+      __drawTable(doc, table)
+
+      const lines = doc.output().match(/\([^()]*\) Tj/g) || []
+      assert.ok(lines.length > 1, 'the last word needs a second line')
+      assert.equal(lines.length, cell.text.length)
+      doc.setFontSize(cell.styles.fontSize)
+      const available = cell.width - cell.padding('horizontal')
+      for (const line of lines) {
+        assert.ok(doc.getTextWidth(line.slice(1, -4)) <= available)
+      }
+      assert.equal(cell.raw, text)
+      assert.equal(cell.text.join(' ').trim(), 'text here')
+    })
+
+    it('measures tabs from parse hooks with the configured jsPDF TabLen', () => {
+      const doc = new jsPDF({ unit: 'pt' })
+      const table = __createTable(doc, {
+        tableWidth: 'wrap',
+        body: [['original', 'ab    cd']],
+        styles: { textOptions: { TabLen: 5 } },
+        didParseCell({ cell, column }) {
+          if (column.index === 0) cell.text = ['ab\tcd']
+        },
+      })
+      const [left, right] = table.columns
+      assert.equal(left.width, right.width)
+      const cells = table.body[0].cells
+      assert.deepEqual(cells[0].text, cells[1].text)
+    })
+
+    it('fits tabbed text like the equivalent spaces for built-in overflow modes', () => {
+      for (const overflow of ['linebreak', 'ellipsize', 'hidden'] as const) {
+        const doc = new jsPDF({ unit: 'pt' })
+        const table = __createTable(doc, {
+          tableWidth: 90,
+          body: [['A\tBCD\nx\ty', 'A        BCD\nx        y']],
+          styles: { overflow, cellWidth: 45 },
+        })
+        const cells = table.body[0].cells
+        assert.deepEqual(cells[0].text, cells[1].text)
+        assert.equal(cells[0].contentHeight, cells[1].contentHeight)
+      }
+    })
+
+    it('leaves tabs alone when the font encoding skips jsPDF tab expansion', () => {
+      const doc = new jsPDF()
+      const table = __createTable(doc, {
+        body: [['A\tB']],
+        styles: { font: 'symbol' },
+      })
+      assert.deepEqual(table.body[0].cells[0].text, ['A\tB'])
+    })
+
+    it('passes the original tabs to a custom overflow function', () => {
+      const doc = new jsPDF()
+      const table = __createTable(doc, {
+        body: [['x\ty']],
+        styles: {
+          overflow(text) {
+            assert.deepEqual(text, ['x\ty'])
+            return 'custom result'
+          },
+        },
+      })
+      assert.deepEqual(table.body[0].cells[0].text, ['custom result'])
+    })
+  })
+
   describe('columns resizer', () => {
     it('shrink: one column - no min', () => {
       const col1 = new Column('col1', null, 0)

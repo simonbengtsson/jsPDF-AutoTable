@@ -76,14 +76,17 @@ function calculate(doc: DocHandler, table: Table) {
       table.callCellHooks(doc, hooks, cell, row, column, null)
 
       const padding = cell.padding('horizontal')
-      cell.contentWidth = getStringWidth(cell.text, cell.styles, doc) + padding
+      const text = doc.expandTabs(cell.text, cell.styles)
+      // Custom overflow callbacks own their formatting and receive the input as-is.
+      if (typeof cell.styles.overflow !== 'function') cell.text = text
+      cell.contentWidth = getStringWidth(text, cell.styles, doc) + padding
 
       // Using [^\S\u00A0] instead of \s ensures that we split the text on all
       // whitespace except non-breaking spaces (\u00A0). We need to preserve
       // them in the split process to ensure correct word separation and width
       // calculation.
       const longestWordWidth = getStringWidth(
-        cell.text.join(' ').split(/[^\S\u00A0]+/),
+        text.join(' ').split(/[^\S\u00A0]+/),
         cell.styles,
         doc,
       )
