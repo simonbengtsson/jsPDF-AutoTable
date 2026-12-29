@@ -101,6 +101,23 @@ export class DocHandler {
     }
   }
 
+  /**
+   * jsPDF expands tabs in text() for these encodings, but not in its width
+   * or line-breaking functions. Use the same strings throughout layout.
+   */
+  expandTabs(lines: string[], styles: Styles): string[] {
+    if (!lines.some((line) => line.indexOf('\t') !== -1)) return lines
+
+    this.applyStyles(styles, true)
+    const { encoding } = this.jsPDFDocument.internal.getFont()
+    if (encoding !== 'WinAnsiEncoding' && encoding !== 'StandardEncoding') {
+      return lines
+    }
+
+    const spaces = Array(styles.textOptions?.TabLen || 9).join(' ')
+    return lines.map((line) => line.replace(/\t/g, spaces))
+  }
+
   splitTextToSize(text: string | string[], size: number, opts: Opts): string[] {
     return this.jsPDFDocument.splitTextToSize(text, size, opts)
   }

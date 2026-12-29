@@ -8,6 +8,8 @@ export interface LineWidths {
 }
 
 export interface TextOptions {
+  /** jsPDF inserts TabLen - 1 spaces per tab (default: 9, i.e. 8 spaces). */
+  TabLen?: number
   isInputVisual?: boolean
   isOutputVisual?: boolean
   isInputRtl?: boolean
