@@ -212,6 +212,8 @@ All hooks functions get passed an HookData object with information about the sta
 - `doc` The jsPDF document instance of this table
 - `cursor: { x: number, y: number }` To draw each table this plugin keeps a cursor state where the next cell/row should be drawn. You can assign new values to this cursor to dynamically change how the cells and rows are drawn.
 
+With `horizontalPageBreakBehaviour: 'immediately'`, AutoTable chooses the rows for all column groups before calling `willDrawPage` on later pages. Moving `cursor.y` down in those calls can push rows off the page. For a fixed page header, reserve its height in `margin.top` and in `startY` if you set it. You can then draw the header in `willDrawPage` without moving the cursor.
+
 For cell hooks these properties are also passed:
 
 - `cell: Cell`
