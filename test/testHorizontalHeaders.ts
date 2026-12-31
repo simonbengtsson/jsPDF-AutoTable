@@ -38,15 +38,19 @@ describe('horizontal page breaks', () => {
       assert.equal(table.head[0].cells[1].colSpan, 4)
     })
 
-    for (const [overflow, repeats] of [
+    for (const [overflow, repeats, startY = 10, pageBreak = 'auto'] of [
       ['linebreak', 1],
+      ['linebreak', 1, 280],
+      ['linebreak', 1, 190, 'always'],
+      ['linebreak', 1, 210, 'avoid'],
       ['linebreak', 5],
       ['linebreak', 40],
       ['ellipsize', 1],
       ['hidden', 1],
     ] as const) {
       it(
-        'fits ' + overflow + ' headers (' + repeats + ') with ' + behaviour,
+        `fits ${overflow} headers (${repeats}) with ${behaviour} ` +
+          `at startY ${startY} with pageBreak ${pageBreak}`,
         () => {
           const doc = new jsPDF({ unit: 'pt', format: [210, 300] })
           const title = Array(repeats)
@@ -58,6 +62,8 @@ describe('horizontal page breaks', () => {
           let titleBottom = 0
           const table = __createTable(doc, {
             margin: 10,
+            startY,
+            pageBreak,
             horizontalPageBreak: true,
             horizontalPageBreakBehaviour: behaviour,
             horizontalPageBreakRepeat: 0,
@@ -87,6 +93,7 @@ describe('horizontal page breaks', () => {
                 idBottom = cell.y + cell.height
               } else if (row.index === 0) {
                 widths.push(cell.width)
+                assert.equal(cell.y, 10)
                 const space = cell.width - cell.padding('horizontal')
                 for (const line of cell.text) {
                   assert(doc.getTextWidth(line) <= space)
@@ -115,6 +122,7 @@ describe('horizontal page breaks', () => {
           })
           const original = table.head[0].cells[1].text.slice()
           __drawTable(doc, table)
+          assert.equal(table.startPageNumber, startY === 10 ? 1 : 2)
           assert.deepEqual(widths, [60, 120, 120])
           assert.equal(bodyCells, 8)
           assert.deepEqual(table.head[0].cells[1].text, original)

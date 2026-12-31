@@ -407,14 +407,23 @@ function printFullRow(
 // Use the tallest fragment on every page so that immediately mode can
 // print the same body rows across all sets of columns.
 function fitHeaderHeights(doc: DocHandler, table: Table, pages: ColumnPages) {
+  const { margin, startY, pageBreak } = table.settings
+  const pageHeight = doc.pageSize().height
+  const sectionsHeight =
+    table.getHeadHeight(table.columns) + table.getFootHeight(table.columns)
+  // Only an automatic break can constrain the header to the current page.
+  // With 'avoid', drawTable can move the whole table after measuring it.
+  const top =
+    pageBreak === 'auto' &&
+    startY + margin.bottom + sectionsHeight <= pageHeight
+      ? Math.max(margin.top, startY)
+      : margin.top
   // A repeated header must leave room for at least one complete body row.
-  const { margin, startY } = table.settings
   let available =
-    doc.pageSize().height -
-    Math.max(margin.top, startY) -
+    pageHeight -
+    top -
     margin.bottom -
-    table.getHeadHeight(table.columns) -
-    table.getFootHeight(table.columns) -
+    sectionsHeight -
     table.body.reduce((max, row) => Math.max(max, row.height), 0)
   const extra = table.head.map((row) => {
     const wraps = table.columns.some(({ index }) => {
