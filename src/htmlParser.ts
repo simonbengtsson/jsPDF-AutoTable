@@ -89,6 +89,18 @@ function parseCellContent(orgCell: HTMLTableCellElement) {
   // Work on cloned node to make sure no changes are applied to html table
   const cell = orgCell.cloneNode(true) as HTMLTableCellElement
 
+  // Keep the index inside each cloned element. Rewriting HTML can drop
+  // descendants, so matching the two collections by position is unreliable.
+  const selector = 'pre, textarea'
+  const preserved: string[] = []
+  if (cell.firstElementChild) {
+    const elements = cell.querySelectorAll(selector)
+    for (let i = 0; i < elements.length; i++) {
+      preserved.push(preformattedText(elements[i]))
+      elements[i].textContent = String(i)
+    }
+  }
+
   // Remove extra space and line breaks in markup to make it more similar to
   // what would be shown in html
   cell.innerHTML = cell.innerHTML.replace(/\n/g, '').replace(/ +/g, ' ')
@@ -99,6 +111,27 @@ function parseCellContent(orgCell: HTMLTableCellElement) {
     .map((part: string) => part.trim())
     .join('\n')
 
+  if (preserved.length) {
+    const elements = cell.querySelectorAll(selector)
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i]
+      element.textContent = preserved[Number(element.textContent)]
+    }
+  }
+
   // innerText for ie
   return cell.innerText || cell.textContent || ''
+}
+
+function preformattedText(node: Node): string {
+  if (node.nodeType === node.TEXT_NODE) return node.nodeValue || ''
+  const name = node.nodeName.toLowerCase()
+  if (name === 'textarea') return (node as HTMLTextAreaElement).value
+  if (name === 'br') return '\n'
+
+  let text = ''
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    text += preformattedText(child)
+  }
+  return text
 }
