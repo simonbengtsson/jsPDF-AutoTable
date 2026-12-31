@@ -102,8 +102,14 @@ function printTableWithHorizontalPageBreak(
       printFoot(doc, table, cursor, colsAndIndexes.columns)
     })
   } else {
-    const first = allColumnsCanFitResult[0]
+    const [first, ...followingGroups] = allColumnsCanFitResult
     if (!first || !table.body.length) return
+
+    const repeatedHeadHeight =
+      settings.showHead === 'everyPage'
+        ? table.head.reduce((height, row) => height + row.height, 0)
+        : 0
+    const replayStartY = settings.margin.top + repeatedHeadHeight
 
     let rowIndex = 0
     let remainder: Row | undefined
@@ -112,21 +118,41 @@ function printTableWithHorizontalPageBreak(
     while (rowIndex < table.body.length) {
       // Choose the rows once, so every column group prints the same slice.
       const rows: Row[] = []
+      const replayCursor = { x: settings.margin.left, y: replayStartY }
+      let replayPageHeight = getReplayPageHeight(doc, followingGroups.length)
       while (rowIndex < table.body.length) {
         const row: Row = remainder ?? table.body[rowIndex]
         const isLastRow = rowIndex === table.body.length - 1
-        const space = getRemainingPageSpace(doc, table, isLastRow, cursor)
+        const firstGroupSpace = getRemainingPageSpace(
+          doc,
+          table,
+          isLastRow,
+          cursor,
+        )
+        // Later groups must fit the same body rows below any repeated head.
+        const replaySpace = followingGroups.length
+          ? getRemainingPageSpace(
+              doc,
+              table,
+              isLastRow,
+              replayCursor,
+              replayPageHeight,
+            )
+          : Infinity
+        const space = Math.min(firstGroupSpace, replaySpace)
         const height = row.getMaxCellHeight(table.columns)
         if (height > space) {
           if (rows.length) break
 
-          // Retry on a full page before splitting a row that's too tall.
+          // Retry a shorter first group before splitting a row.
           if (
             table.pageNumber === 1 &&
+            firstGroupSpace < replaySpace &&
             (startPos.y > settings.margin.top ||
               settings.showHead === 'firstPage')
           ) {
             addPage(doc, table, startPos, cursor, first.columns)
+            replayPageHeight = getReplayPageHeight(doc, followingGroups.length)
             continue
           }
           remainder = modifyRowToFit(row, space, table, doc)
@@ -139,13 +165,14 @@ function printTableWithHorizontalPageBreak(
         }
         printRow(doc, table, row, cursor, first.columns)
         rows.push(row)
+        replayCursor.y += row.height
         if (remainder) break
       }
       const showFoot =
         settings.showFoot === 'everyPage' || rowIndex === table.body.length
       if (showFoot) printFoot(doc, table, cursor, first.columns)
 
-      for (const { columns } of allColumnsCanFitResult.slice(1)) {
+      for (const { columns } of followingGroups) {
         addPage(doc, table, startPos, cursor, columns, true)
         for (const row of rows) printRow(doc, table, row, cursor, columns)
         if (showFoot) printFoot(doc, table, cursor, columns)
@@ -532,18 +559,43 @@ function drawCellBorders(
   }
 }
 
+function getReplayPageHeight(doc: DocHandler, replayPages: number) {
+  if (!replayPages) return Infinity
+
+  const document = doc.getDocument()
+  if (
+    typeof document.getNumberOfPages !== 'function' ||
+    typeof document.getPageHeight !== 'function'
+  ) {
+    return doc.pageSize().height
+  }
+
+  // Account for existing pages that nextPage will select. When new pages are
+  // needed, jsPDF normally uses the format of the most recently added page.
+  const currentPage = doc.pageNumber()
+  const lastPage = document.getNumberOfPages()
+  const firstReplayPage = Math.min(currentPage + 1, lastPage)
+  const lastReplayPage = Math.min(currentPage + replayPages, lastPage)
+  let height = Infinity
+  for (let page = firstReplayPage; page <= lastReplayPage; page++) {
+    height = Math.min(height, document.getPageHeight(page))
+  }
+  return height
+}
+
 function getRemainingPageSpace(
   doc: DocHandler,
   table: Table,
   isLastRow: boolean,
   cursor: Pos,
+  pageHeight = doc.pageSize().height,
 ) {
   let bottomContentHeight = table.settings.margin.bottom
   const showFoot = table.settings.showFoot
   if (showFoot === 'everyPage' || (showFoot === 'lastPage' && isLastRow)) {
     bottomContentHeight += table.getFootHeight(table.columns)
   }
-  return doc.pageSize().height - cursor.y - bottomContentHeight
+  return pageHeight - cursor.y - bottomContentHeight
 }
 
 export function addPage(
