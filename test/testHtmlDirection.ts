@@ -1,6 +1,7 @@
 import { Window } from 'happy-dom'
 import { jsPDF } from 'jspdf'
 import assert from 'node:assert'
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, it, vi } from 'vitest'
 import autoTable from '../src/main'
 
@@ -15,6 +16,27 @@ function tableWith(rows: string) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('HTML table direction', () => {
+  it('preserves the emitted glyph order of LTR text in RTL cells', () => {
+    const doc = tableWith('<tr><td>学校</td><td>你好</td></tr>')
+    const font = readFileSync('examples/assets/mitubachi.ttf')
+    doc.addFileToVFS('mitubachi.ttf', font.toString('base64'))
+    doc.addFont('mitubachi.ttf', 'mitubachi', 'normal')
+    autoTable(doc, {
+      html: 'table',
+      useCss: true,
+      styles: { font: 'mitubachi' },
+    })
+
+    // Compare the actual PDF text operators with the font's glyphs in
+    // logical order, independent of the table's column positions.
+    doc.setFont('mitubachi')
+    doc.text('学校', 10, 200)
+    doc.text('你好', 10, 220)
+    const operators = doc.output().match(/<[0-9a-f]+> Tj/gi) || []
+    assert.equal(operators.length, 4)
+    assert.deepStrictEqual(operators.slice(0, 2), operators.slice(2))
+  })
+
   it('positions spans from the right without changing hook indexes', () => {
     const doc = tableWith(
       '<thead><tr><td colspan="2">AB</td><td>C</td></tr></thead>' +
@@ -71,7 +93,7 @@ describe('HTML table direction', () => {
       ['right', true, true],
       ['left', true, true],
       ['left', false, undefined],
-      ['center', true, true],
+      ['center', false, undefined],
     ])
     assert.equal(doc.getR2L(), false)
   })

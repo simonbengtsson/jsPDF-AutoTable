@@ -69,8 +69,7 @@ export function parseCss(
   if (borderColor != null) result.lineColor = borderColor
 
   const rtl = style.direction === 'rtl'
-  if (rtl) {
-    // Let jsPDF reorder logical text once, including numbers and punctuation.
+  if (rtl && shouldReorderText(element.textContent || '')) {
     result.textOptions = {
       R2L: false,
       isInputVisual: false,
@@ -103,6 +102,14 @@ export function parseCss(
   }
 
   return result
+}
+
+// jsPDF treats many ideographs as neutral and reverses them in RTL mode.
+// Keep CSS alignment independent of whether the text needs reordering.
+function shouldReorderText(text: string) {
+  const hasRtlText = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(text)
+  const hasCjk = /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff]/.test(text)
+  return hasRtlText && !hasCjk
 }
 
 function parseFontStyle(
