@@ -68,9 +68,25 @@ export function parseCss(
   })
   if (borderColor != null) result.lineColor = borderColor
 
+  const rtl = style.direction === 'rtl'
+  if (rtl) {
+    // Let jsPDF reorder logical text once, including numbers and punctuation.
+    result.textOptions = {
+      R2L: false,
+      isInputVisual: false,
+      isInputRtl: true,
+      isOutputVisual: true,
+      isOutputRtl: false,
+      isSymmetricSwapping: true,
+    }
+  }
   let accepted = ['left', 'right', 'center', 'justify']
   if (accepted.indexOf(style.textAlign) !== -1) {
     result.halign = style.textAlign as 'left' | 'right' | 'center' | 'justify'
+  } else if (style.textAlign === 'end') {
+    result.halign = rtl ? 'left' : 'right'
+  } else if (rtl && (!style.textAlign || style.textAlign === 'start')) {
+    result.halign = 'right'
   }
   accepted = ['middle', 'bottom', 'top']
   if (accepted.indexOf(style.verticalAlign) !== -1) {

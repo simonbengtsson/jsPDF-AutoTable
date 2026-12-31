@@ -70,6 +70,7 @@ export class Table {
   readonly settings: Settings
   readonly styles: StylesProps
   readonly hooks: HookProps
+  readonly rtl: boolean
 
   readonly columns: Column[]
   readonly head: Row[]
@@ -85,6 +86,7 @@ export class Table {
     this.settings = input.settings
     this.styles = input.styles
     this.hooks = input.hooks
+    this.rtl = input.content.rtl ?? false
 
     this.columns = content.columns
     this.head = content.head
