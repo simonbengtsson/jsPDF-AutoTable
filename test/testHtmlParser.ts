@@ -16,6 +16,75 @@ function createTable() {
 }
 
 describe('html parser', () => {
+  it('preserves whitespace, inline text and breaks in pre elements', () => {
+    const table = createTable()
+    const row = table.createTBody().insertRow()
+    const cell = row.insertCell()
+    cell.innerHTML = '<pre>  a &amp; <em>b\n   c</em><br>d  \n\ne  </pre>'
+    const pre = window.document.createElement('pre')
+    row.insertCell().appendChild(pre)
+    pre.textContent = '\n  first\n\nlast\n'
+
+    const doc = new DocHandler(new jsPDF())
+    const { body } = parseHtml(doc, table as any, window as any)
+    assert.equal(body[0][0].content, '  a & b\n   c\nd  \n\ne  ')
+    assert.equal(body[0][1].content, '\n  first\n\nlast\n')
+  })
+
+  it('reads current textarea values literally without changing the table', () => {
+    const table = createTable()
+    const row = table.createTBody().insertRow()
+    const cell = row.insertCell()
+    cell.innerHTML = '<textarea>initial</textarea>'
+    const input = cell.querySelector('textarea')!
+    const value = '\n  new <br> &amp; <b>text</b>\n\nlast  \n'
+    input.value = value
+    const html = cell.innerHTML
+
+    const doc = new DocHandler(new jsPDF())
+    const { body } = parseHtml(doc, table as any, window as any)
+    assert.equal(body[0][0].content, value)
+    assert.equal(cell.innerHTML, html)
+    assert.strictEqual(cell.querySelector('textarea'), input)
+    assert.equal(input.value, value)
+
+    input.value = ''
+    const cleared = parseHtml(doc, table as any, window as any)
+    assert.equal(cleared.body[0][0].content, '')
+  })
+
+  it('keeps fields aligned when HTML serialization drops a node', () => {
+    const table = createTable()
+    const cell = table.createTBody().insertRow().insertCell()
+    cell.innerHTML = '<br><pre>second</pre>/<textarea>third</textarea>'
+    // A programmatic child of a void element is absent from innerHTML.
+    const br = cell.querySelector('br')!
+    const nested = window.document.createElement('pre')
+    nested.textContent = 'nested'
+    br.appendChild(nested)
+    cell.querySelector('textarea')!.value = 'last'
+
+    const doc = new DocHandler(new jsPDF())
+    const { body } = parseHtml(doc, table as any, window as any)
+    assert.equal(body[0][0].content, '\nsecond/last')
+    assert.strictEqual(nested.parentNode, br)
+  })
+
+  it('keeps ordinary whitespace rules around pre and textarea elements', () => {
+    const table = createTable()
+    const row = table.createTBody().insertRow()
+    const cell = row.insertCell()
+    cell.innerHTML =
+      '  Head   <b>A</b>  <br> <pre>  1\n  2</pre> / <textarea>old</textarea>   tail  '
+    cell.querySelector('textarea')!.value = 'X\nY'
+    row.insertCell().innerHTML = '  Head   <b>A</b>  <br>  new\nline  '
+
+    const doc = new DocHandler(new jsPDF())
+    const { body } = parseHtml(doc, table as any, window as any)
+    assert.equal(body[0][0].content, 'Head A\n  1\n  2 / X\nY tail')
+    assert.equal(body[0][1].content, 'Head A\nnewline')
+  })
+
   it('full table', () => {
     const doc = new DocHandler(new jsPDF())
     const table = createTable()
