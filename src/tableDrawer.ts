@@ -404,10 +404,22 @@ function printRow(
   columns: Column[],
 ) {
   cursor.x = table.settings.margin.left
+  if (table.rtl) {
+    // Only the columns printed on this page contribute to its right edge.
+    for (const column of columns) cursor.x += column.width
+  }
   for (const column of columns) {
     const cell = row.cells[column.index]
+    let advance = column.width
+    if (table.rtl) {
+      // Draw from the cell's left edge, but step one logical column at a
+      // time, including columns covered by a span.
+      const width = cell ? cell.width : 0
+      cursor.x -= width
+      advance = width - column.width
+    }
     if (!cell) {
-      cursor.x += column.width
+      cursor.x += advance
       continue
     }
     doc.applyStyles(cell.styles)
@@ -424,7 +436,7 @@ function printRow(
       cursor,
     )
     if (result === false) {
-      cursor.x += column.width
+      cursor.x += advance
       continue
     }
 
@@ -448,7 +460,7 @@ function printRow(
 
     table.callCellHooks(doc, table.hooks.didDrawCell, cell, row, column, cursor)
 
-    cursor.x += column.width
+    cursor.x += advance
   }
 
   cursor.y += row.height

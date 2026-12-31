@@ -8,7 +8,7 @@ export function parseHtml(
   window: Window,
   includeHiddenHtml = false,
   useCss = false,
-): { head: HtmlRowInput[]; body: HtmlRowInput[]; foot: HtmlRowInput[] } {
+) {
   let tableElement: HTMLTableElement
   if (typeof input === 'string') {
     tableElement = window.document.querySelector(input) as HTMLTableElement
@@ -25,7 +25,7 @@ export function parseHtml(
 
   if (!tableElement) {
     console.error('Html table could not be found with input: ', input)
-    return { head, body, foot }
+    return { head, body, foot, rtl: false }
   }
 
   for (let i = 0; i < tableElement.rows.length; i++) {
@@ -50,7 +50,9 @@ export function parseHtml(
       body.push(row)
     }
   }
-  return { head, body, foot }
+  const rtl =
+    useCss && window.getComputedStyle(tableElement).direction === 'rtl'
+  return { head, body, foot, rtl }
 }
 
 function parseRowContent(

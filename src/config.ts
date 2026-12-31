@@ -8,6 +8,7 @@ export interface LineWidths {
 }
 
 export interface TextOptions {
+  R2L?: boolean
   isInputVisual?: boolean
   isOutputVisual?: boolean
   isInputRtl?: boolean
@@ -155,7 +156,13 @@ export function defaultStyles(scaleFactor: number): Styles {
     cellWidth: 'auto', // 'auto'|'wrap'|number
     minCellHeight: 0,
     minCellWidth: 0,
-    textOptions: { isInputVisual: false, isOutputVisual: undefined, isInputRtl: false, isOutputRtl: undefined, isSymmetricSwapping: false },
+    textOptions: {
+      isInputVisual: false,
+      isOutputVisual: undefined,
+      isInputRtl: false,
+      isOutputRtl: undefined,
+      isSymmetricSwapping: false,
+    },
   }
 }
 

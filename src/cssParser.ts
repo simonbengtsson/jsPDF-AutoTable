@@ -68,9 +68,24 @@ export function parseCss(
   })
   if (borderColor != null) result.lineColor = borderColor
 
+  const rtl = style.direction === 'rtl'
+  if (rtl && shouldReorderText(element.textContent || '')) {
+    result.textOptions = {
+      R2L: false,
+      isInputVisual: false,
+      isInputRtl: true,
+      isOutputVisual: true,
+      isOutputRtl: false,
+      isSymmetricSwapping: true,
+    }
+  }
   let accepted = ['left', 'right', 'center', 'justify']
   if (accepted.indexOf(style.textAlign) !== -1) {
     result.halign = style.textAlign as 'left' | 'right' | 'center' | 'justify'
+  } else if (style.textAlign === 'end') {
+    result.halign = rtl ? 'left' : 'right'
+  } else if (rtl && (!style.textAlign || style.textAlign === 'start')) {
+    result.halign = 'right'
   }
   accepted = ['middle', 'bottom', 'top']
   if (accepted.indexOf(style.verticalAlign) !== -1) {
@@ -87,6 +102,14 @@ export function parseCss(
   }
 
   return result
+}
+
+// jsPDF treats many ideographs as neutral and reverses them in RTL mode.
+// Keep CSS alignment independent of whether the text needs reordering.
+function shouldReorderText(text: string) {
+  const hasRtlText = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(text)
+  const hasCjk = /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff]/.test(text)
+  return hasRtlText && !hasCjk
 }
 
 function parseFontStyle(

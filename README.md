@@ -175,7 +175,7 @@ autoTable(doc, {
 
 #### Other options
 
-- `useCss: boolean = false`
+- `useCss: boolean = false` Import CSS from an HTML table. With `useCss: true`, a table that inherits `dir="rtl"` places its first column on the right. Cell text follows each cell's direction. Column indexes and hooks keep their HTML order. Use a font that supports the characters in your table.
 - `startY: number = null` Where the table should start to be printed (basically a margin top value only for the first page)
 - `margin: Margin = 40`
 - `pageBreak: 'auto'|'avoid'|'always'` If set to `avoid` the plugin will only split a table onto multiple pages if table height is larger than page height.

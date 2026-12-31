@@ -14,6 +14,7 @@ import {
 import { assign } from './polyfills'
 
 interface ContentInput {
+  rtl?: boolean
   body: RowInput[]
   head: RowInput[]
   foot: RowInput[]
@@ -173,6 +174,7 @@ function getStartY(doc: DocHandler, userStartY: number | false | undefined) {
 }
 
 function parseContent(doc: DocHandler, options: UserOptions, window?: Window) {
+  let rtl = false
   let head = options.head || []
   let body = options.body || []
   let foot = options.foot || []
@@ -180,18 +182,24 @@ function parseContent(doc: DocHandler, options: UserOptions, window?: Window) {
   if (options.html) {
     const hidden = options.includeHiddenHtml
     if (window) {
-      const htmlContent =
-        parseHtml(doc, options.html, window, hidden, options.useCss) || {}
-      head = htmlContent.head || head
-      body = htmlContent.body || head
-      foot = htmlContent.foot || head
+      const htmlContent = parseHtml(
+        doc,
+        options.html,
+        window,
+        hidden,
+        options.useCss,
+      )
+      rtl = htmlContent.rtl
+      head = htmlContent.head
+      body = htmlContent.body
+      foot = htmlContent.foot
     } else {
       console.error('Cannot parse html in non browser environment')
     }
   }
 
   const columns = options.columns || parseColumns(head, body, foot)
-  return { columns, head, body, foot }
+  return { columns, head, body, foot, rtl }
 }
 
 function parseColumns(head: RowInput[], body: RowInput[], foot: RowInput[]) {
