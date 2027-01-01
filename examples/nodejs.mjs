@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf'
-import { autoTable } from '../dist/jspdf.plugin.autotable.js'
+import { autoTable } from 'jspdf-autotable'
 
 const doc = new jsPDF()
 autoTable(doc, {
