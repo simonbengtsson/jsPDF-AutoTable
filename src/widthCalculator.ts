@@ -357,12 +357,20 @@ function ellipsizeStr(
   doc: DocHandler,
   overflow: string,
 ): string {
-  const precision = 10000 * doc.scaleFactor()
+  const scale = doc.scaleFactor()
+  const precision = 10000 * scale
   width = Math.ceil(width * precision) / precision
 
-  if (width >= getStringWidth(text, styles, doc)) {
+  const textWidth = getStringWidth(text, styles, doc)
+  if (width >= textWidth) {
     return text
   }
+
+  const length = fittingPrefixLength(text, width, textWidth, overflow, doc)
+  if (length !== undefined) {
+    return text.substring(0, length).trim() + overflow
+  }
+
   while (width < getStringWidth(text + overflow, styles, doc)) {
     if (text.length <= 1) {
       break
@@ -370,4 +378,50 @@ function ellipsizeStr(
     text = text.substring(0, text.length - 1)
   }
   return text.trim() + overflow
+}
+
+// Avoid measuring successively shorter copies of long lines. Fall back to the
+// original scan for small overflows or when widths aren't additive.
+function fittingPrefixLength(
+  text: string,
+  width: number,
+  textWidth: number,
+  overflow: string,
+  doc: DocHandler,
+): number | undefined {
+  const pdf = doc.getDocument()
+  const font = pdf.internal.getFont()
+  const fontSize = pdf.internal.getFontSize()
+  const scale = doc.scaleFactor()
+  if (
+    textWidth - width <= fontSize / scale ||
+    !font.isStandardFont ||
+    typeof font.metadata.widthOfString === 'function' ||
+    typeof pdf.getCharWidthsArray !== 'function' ||
+    // jsPDF can reshape each Arabic prefix and replaces literal "\s+".
+    /[\u0600-\u08ff\ufb50-\ufeff]|\\s\+/.test(text)
+  ) {
+    return
+  }
+
+  // Sum in jsPDF's order to preserve rounding at exact width boundaries.
+  const sums: number[] = pdf.getCharWidthsArray(text)
+  for (let i = 1; i < sums.length; i++) sums[i] += sums[i - 1]
+  if ((sums[text.length - 1] * fontSize) / scale !== textWidth) return
+
+  // Kerning can make a longer prefix narrower. Keep the last fit and
+  // account for the first dot kerning with the final character.
+  const tails: { [key: string]: number[] } = Object.create(null)
+  for (let i = text.length - 1; i > 0; i--) {
+    let units = sums[i]
+    if (overflow) {
+      const last = text[i]
+      if (!tails[last]) {
+        tails[last] = pdf.getCharWidthsArray(last + overflow).slice(1)
+      }
+      for (const advance of tails[last]) units += advance
+    }
+    if (Math.max(0, (units * fontSize) / scale) <= width) return i + 1
+  }
+  return 1 // Keep the first code unit even if it doesn't fit.
 }
