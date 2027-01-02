@@ -4,12 +4,10 @@ import {
   defaultStyles,
   getTheme,
   RowInput,
-  Styles,
-  ThemeName,
 } from './config'
 import { DocHandler, jsPDFDocument } from './documentHandler'
 import { TableInput } from './inputParser'
-import { Cell, Column, Row, Section, StylesProps, Table } from './models'
+import { Cell, Column, Row, Section, Table } from './models'
 import { assign } from './polyfills'
 import { calculateWidths } from './widthCalculator'
 
@@ -40,13 +38,11 @@ function parseContent(input: TableInput, sf: number) {
     if (sectionRow) content.foot.push(sectionRow)
   }
 
-  const theme = input.settings.theme
-  const styles = input.styles
   return {
     columns,
-    head: parseSection('head', content.head, columns, styles, theme, sf),
-    body: parseSection('body', content.body, columns, styles, theme, sf),
-    foot: parseSection('foot', content.foot, columns, styles, theme, sf),
+    head: parseSection('head', content.head, columns, input, sf),
+    body: parseSection('body', content.body, columns, input, sf),
+    foot: parseSection('foot', content.foot, columns, input, sf),
   }
 }
 
@@ -54,8 +50,7 @@ function parseSection(
   sectionName: Section,
   sectionRows: RowInput[],
   columns: Column[],
-  styleProps: StylesProps,
-  theme: ThemeName,
+  input: TableInput,
   scaleFactor: number,
 ): Row[] {
   const rowSpansLeftForColumn: {
@@ -81,18 +76,13 @@ function parseSection(
             rawCell = rawRow[column.dataKey]
           }
 
-          let cellInputStyles = {}
-          if (typeof rawCell === 'object' && !Array.isArray(rawCell)) {
-            cellInputStyles = rawCell?.styles || {}
-          }
           const styles = cellStyles(
             sectionName,
             column,
             rowIndex,
-            theme,
-            styleProps,
+            input,
             scaleFactor,
-            cellInputStyles,
+            rawCell,
           )
           const cell = new Cell(rawCell, styles, sectionName)
           // dataKey is not used internally no more but keep for
@@ -163,12 +153,12 @@ function cellStyles(
   sectionName: Section,
   column: Column,
   rowIndex: number,
-  themeName: ThemeName,
-  styles: StylesProps,
+  input: TableInput,
   scaleFactor: number,
-  cellInputStyles: Partial<Styles>,
+  rawCell: CellInput,
 ) {
-  const theme = getTheme(themeName)
+  const theme = getTheme(input.settings.theme)
+  const styles = input.styles
   let sectionStyles
   if (sectionName === 'head') {
     sectionStyles = styles.headStyles
@@ -193,13 +183,21 @@ function cellStyles(
     sectionName === 'body' && rowIndex % 2 === 0
       ? assign({}, theme.alternateRow, styles.alternateRowStyles)
       : {}
-  const defaultStyle = defaultStyles(scaleFactor)
-  const themeStyles = assign(
-    {},
-    defaultStyle,
-    otherStyles,
-    rowStyles,
-    colStyles,
-  )
-  return assign(themeStyles, cellInputStyles)
+  const tableStyles = assign(otherStyles, rowStyles, colStyles)
+  const result = assign(defaultStyles(scaleFactor), tableStyles)
+  if (rawCell && typeof rawCell === 'object' && !Array.isArray(rawCell)) {
+    assign(result, rawCell.styles)
+    // Computed CSS includes padding even for unstyled cells.
+    const padding = tableStyles.cellPadding
+    if (input.content.hasCss && rawCell._element && padding != null) {
+      // Keep mutable padding local to the cell for hooks and parseSpacing.
+      result.cellPadding =
+        typeof padding === 'number'
+          ? padding
+          : Array.isArray(padding)
+            ? padding.slice()
+            : assign({}, padding)
+    }
+  }
+  return result
 }

@@ -14,6 +14,7 @@ import {
 import { assign } from './polyfills'
 
 interface ContentInput {
+  hasCss?: boolean
   body: RowInput[]
   head: RowInput[]
   foot: RowInput[]
@@ -191,7 +192,8 @@ function parseContent(doc: DocHandler, options: UserOptions, window?: Window) {
   }
 
   const columns = options.columns || parseColumns(head, body, foot)
-  return { columns, head, body, foot }
+  const hasCss = !!(window && options.html && options.useCss)
+  return { columns, head, body, foot, hasCss }
 }
 
 function parseColumns(head: RowInput[], body: RowInput[], foot: RowInput[]) {
